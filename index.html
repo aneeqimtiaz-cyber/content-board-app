@@ -100,6 +100,8 @@
   .tag.final { background: #eef7f0; border-color: #cfe6d5; color: #2f6b3e; font-weight: 600; }
   textarea.final { min-height: 280px; font-size: 13.5px; line-height: 1.5; background: #fffef8; }
   .tag.busy { background: #fff3e0; border-color: #f3d3a6; color: #8a4b00; }
+  .gif-preview { width: 100%; max-width: 360px; border-radius: 10px; border: 1px solid #e7e0d4; display: block; margin: 6px 0 10px; }
+  .gif-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
   .tag.score { background: #eef7f0; border-color: #cfe6d5; color: #2f6b3e; }
   .tag.stale { background: #fdecea; border-color: #f5c6c1; color: #9b2c22; }
   .card .title { font-weight: 600; font-size: 13.5px; margin: 0 0 4px; }
@@ -185,7 +187,7 @@
     { id: "parked",   name: "Parked",   color: "var(--parked)",   hint: "Not now, with a reason" },
   ];
   const COL = Object.fromEntries(COLUMNS.map(c => [c.id, c]));
-  const WHO = { researcher: "Sherlock", writer: "Watson", manager: "Hudson", me: "me", setup: "setup" };
+  const WHO = { researcher: "Sherlock", writer: "Watson", manager: "Hudson", designer: "Adler", me: "me", setup: "setup" };
   function who(x) { return WHO[x] || x || "?"; }
   const FORMAT_LABEL = { "how-to": "How-to", "template": "Template", "pov": "POV", "hot-take": "Hot take", "story": "Story", "teardown": "Teardown", "news": "News", "experiment": "Experiment" };
 
@@ -356,6 +358,65 @@
     return c.column === "research" && c.expires && new Date(c.expires) < new Date();
   }
 
+  // ---------- GIFs (Adler) ----------
+  function gifTag(c) {
+    const g = c.graphic;
+    if (c.graphic_request && !c.graphic_request.done) return el("span", { class: "tag busy" }, "GIF redo requested");
+    if (!g) return c.column === "approved" ? el("span", { class: "tag" }, "Waiting for Adler") : null;
+    if (g.status === "ready") return el("span", { class: "tag final" }, c.graphic_choice === "use" ? "GIF ✓ using it" : c.graphic_choice === "drop" ? "GIF dropped" : "GIF ready");
+    if (g.status === "none") return el("span", { class: "tag" }, "No GIF");
+    if (g.status === "needs_you") return el("span", { class: "tag stale" }, "GIF needs you");
+    return null;
+  }
+  async function loadPreview(path, img) {
+    if (mode() !== "github" || !path) return;
+    try {
+      const { owner, repo, branch } = settings;
+      const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branch)}`;
+      const res = await fetch(url, { headers: { ...api.headers(), "Accept": "application/vnd.github.raw" } });
+      if (!res.ok) return;
+      img.src = URL.createObjectURL(await res.blob());
+    } catch {}
+  }
+  function gifSection(c, id) {
+    const g = c.graphic;
+    const body = el("div", {});
+    if (!g) {
+      body.append(el("p", {}, c.column === "approved"
+        ? "Adler hasn't looked at this yet. Hudson wakes him every morning, or run \"Adler (LinkedIn GIFs)\" yourself in the Claude app for a GIF in about 10 minutes. He only uses your final draft."
+        : "Adler only makes GIFs for cards in Approved."));
+      return section("GIF", body);
+    }
+    if (g.why) body.append(el("p", {}, g.status === "ready" ? `Adler: ${g.why}` : g.why));
+    if (g.status === "ready") {
+      const img = el("img", { class: "gif-preview", alt: "Last frame of the GIF", style: "display:none" });
+      img.addEventListener("load", () => { img.style.display = "block"; });
+      body.append(img); loadPreview(g.preview, img);
+      if (g.drive_url) body.append(el("p", {}, el("a", { href: g.drive_url, target: "_blank", rel: "noopener noreferrer" }, `Open or download the GIF in Google Drive (v${g.version || 1})`)));
+      const useBtn = el("button", { class: c.graphic_choice === "use" ? "primary small" : "small" }, "Use it");
+      const dropBtn = el("button", { class: "small" }, "No GIF");
+      useBtn.addEventListener("click", () => { mutate(`use GIF for "${(c.title || id).slice(0, 40)}"`, b => { const x = findCard(b, id); if (!x) return; x.graphic_choice = "use"; stamp(x, "chose to use the GIF"); }); closeModal(); });
+      dropBtn.addEventListener("click", () => { mutate(`drop GIF for "${(c.title || id).slice(0, 40)}"`, b => { const x = findCard(b, id); if (!x) return; x.graphic_choice = "drop"; stamp(x, "chose no GIF"); }); closeModal(); });
+      const redoBox = el("textarea", { placeholder: "What should Adler change? e.g. shorter headline, slower build-up, show a Slack screen instead" });
+      const redos = (g.redo_count || 0);
+      const redoBtn = el("button", { class: "small" }, "Ask Adler to redo");
+      const open = c.graphic_request && !c.graphic_request.done;
+      if (redos >= 2) { redoBtn.disabled = true; redoBtn.textContent = "Redone twice already"; }
+      if (open) { redoBtn.disabled = true; redoBtn.textContent = "Redo already requested"; }
+      redoBtn.addEventListener("click", () => {
+        if (!redoBox.value.trim()) { redoBox.focus(); toast("Tell Adler what to change."); return; }
+        const note = redoBox.value.trim();
+        mutate(`GIF redo for "${(c.title || id).slice(0, 40)}"`, b => { const x = findCard(b, id); if (!x) return; x.graphic_request = { note, at: new Date().toISOString(), done: false }; delete x.graphic_choice; stamp(x, "asked Adler for a GIF redo"); });
+        closeModal();
+      });
+      body.append(el("div", { class: "gif-actions" }, useBtn, dropBtn));
+      if (!open && redos < 2) body.append(redoBox);
+      body.append(el("div", { class: "gif-actions" }, redoBtn, el("span", { class: "note", style: "margin:0" }, `${redos} of 2 redos used`)));
+    }
+    if (c.graphic_request && !c.graphic_request.done) body.append(el("p", {}, `Redo requested: ${c.graphic_request.note} · ${shortDate(c.graphic_request.at)}`));
+    return section("GIF", body);
+  }
+
   function cardEl(c, col) {
     const tags = el("div", { class: "row" });
     tags.append(el("span", { class: "tag" }, c.kind === "draft" ? `Draft · ${c.options.length} options` : "Idea"));
@@ -363,6 +424,7 @@
     if (typeof c.score === "number") tags.append(el("span", { class: "tag score" }, `Score ${c.score}/10`));
     if (c.rewrite_request && !c.rewrite_request.done) tags.append(el("span", { class: "tag busy" }, "Rewrite requested"));
     if (c.final_draft && c.final_draft.trim()) tags.append(el("span", { class: "tag final" }, "Final draft ✓"));
+    const gtag = gifTag(c); if (gtag) tags.append(gtag);
     if (c.added_by === "me") tags.append(el("span", { class: "tag me" }, "Added by me"));
     if (c.claimed_by && c.claimed_at && (Date.now() - new Date(c.claimed_at)) < 2 * 3600e3) tags.append(el("span", { class: "tag busy" }, `${who(c.claimed_by)} is working on it`));
     if (c.needs_you) tags.append(el("span", { class: "tag stale" }, "Needs you"));
@@ -477,6 +539,7 @@
       fsec.append(el("div", { class: "actions", style: "margin-top:8px" }, el("span", { class: "note", style: "margin:0" }, c.final_draft_at ? `Last saved ${shortDate(c.final_draft_at)}` : "Not saved yet"), el("span", { class: "spacer" }), copyFinal));
       parts.push(fsec);
     }
+    if (c.column === "approved" || c.column === "posted" || c.graphic) parts.push(gifSection(c, id));
     if (c.needs_you) parts.push(section("Needs you", el("p", {}, typeof c.needs_you === "string" ? c.needs_you : "The agents tried twice and couldn't finish this one.")));
     if (c.writer_notes) parts.push(section("Writer notes", el("p", {}, c.writer_notes)));
 
