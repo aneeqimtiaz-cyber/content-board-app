@@ -102,6 +102,7 @@
   .tag.busy { background: #fff3e0; border-color: #f3d3a6; color: #8a4b00; }
   .gif-preview { width: 100%; max-width: 360px; border-radius: 10px; border: 1px solid #e7e0d4; display: block; margin: 6px 0 10px; }
   .gif-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .tag.original { background: #f3eefc; border-color: #ddd0f5; color: #5b3a96; }
   .tag.score { background: #eef7f0; border-color: #cfe6d5; color: #2f6b3e; }
   .tag.stale { background: #fdecea; border-color: #f5c6c1; color: #9b2c22; }
   .card .title { font-weight: 600; font-size: 13.5px; margin: 0 0 4px; }
@@ -354,6 +355,12 @@
     }
   }
 
+  // Belief ideas (from "My core beliefs") show "Original idea" instead of their format.
+  function formatTag(c) {
+    if (c.belief) return el("span", { class: "tag original", title: `From my belief ${c.belief}` }, "Original idea");
+    return c.format ? el("span", { class: "tag" }, FORMAT_LABEL[c.format] || c.format) : null;
+  }
+
   function isStale(c) {
     return c.column === "research" && c.expires && new Date(c.expires) < new Date();
   }
@@ -420,7 +427,7 @@
   function cardEl(c, col) {
     const tags = el("div", { class: "row" });
     tags.append(el("span", { class: "tag" }, c.kind === "draft" ? `Draft · ${c.options.length} options` : "Idea"));
-    if (c.format) tags.append(el("span", { class: "tag" }, FORMAT_LABEL[c.format] || c.format));
+    const ft = formatTag(c); if (ft) tags.append(ft);
     if (typeof c.score === "number") tags.append(el("span", { class: "tag score" }, `Score ${c.score}/10`));
     if (c.rewrite_request && !c.rewrite_request.done) tags.append(el("span", { class: "tag busy" }, "Rewrite requested"));
     if (c.final_draft && c.final_draft.trim()) tags.append(el("span", { class: "tag final" }, "Final draft ✓"));
@@ -499,7 +506,7 @@
     const meta = el("div", { class: "meta" },
       el("span", { class: "tag" }, COL[c.column].name),
       el("span", { class: "tag" }, c.kind === "draft" ? "Draft" : "Idea"),
-      c.format ? el("span", { class: "tag" }, FORMAT_LABEL[c.format] || c.format) : "",
+      formatTag(c) || "",
       c.rhythm ? el("span", { class: "tag" }, c.rhythm) : "",
       el("span", {}, `Added by ${who(c.added_by)} · ${shortDate(c.created)}`),
       c.posted_on ? el("span", {}, `· Posted ${c.posted_on}`) : "");
